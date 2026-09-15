@@ -108,8 +108,13 @@ class Interpolator1DPCP(Interpolator1D):
         assert self.extrap_method_ == ExtrapMethod.FLAT
 
     def interpolate(self, x: float) -> float:
-        #TODO
-        pass
+        idx = np.searchsorted(self.axis1_, x)
+        if idx == 0:
+            return self.values_[0]
+        elif idx == self.length_:
+            return self.values_[-1]
+        else:
+            return self.values_[idx]
 
     def integrate(self, start_x: float, end_x: float) -> float:
         #TODO
