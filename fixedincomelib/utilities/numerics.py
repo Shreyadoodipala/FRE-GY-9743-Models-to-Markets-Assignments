@@ -117,16 +117,50 @@ class Interpolator1DPCP(Interpolator1D):
             return self.values_[idx]
 
     def integrate(self, start_x: float, end_x: float) -> float:
-        #TODO
-        pass
+        if start_x == end_x:
+            return 0.0
+        elif start_x > end_x:
+            return -self.integrate(end_x, start_x)
+        else:
+            interior_points = self.axis1_[(self.axis1_ > start_x) & (self.axis1_ < end_x)]
+            points = np.concatenate(([start_x], interior_points, [end_x]))
+
+            integral = 0.0
+            for i in range(len(points) - 1):
+                x0 = points[i]
+                x1 = points[i + 1]
+                midpoint = (x0 + x1) / 2
+                integral += (x1 - x0) * self.interpolate(midpoint)
+
+            return integral
 
     def gradient_wrt_ordinate(self, x: float) -> np.ndarray:
-        #TODO
-        pass
+        idx = np.searchsorted(self.axis1_, x)
+        grad = np.zeros(len(self.values_))
+        if idx == len(self.values_):
+            grad[-1] = 1.0
+        else:
+            grad[idx] = 1.0
+        return grad
 
     def gradient_of_integrated_value_wrt_ordinate(self, start_x: float, end_x: float) -> np.ndarray:
-        #TODO
-        pass
+        if start_x == end_x:
+            return np.zeros(len(self.values_))
+        elif start_x > end_x:
+            return -self.gradient_of_integrated_value_wrt_ordinate(end_x, start_x)
+        else:
+            interior_points = self.axis1_[(self.axis1_ > start_x) & (self.axis1_ < end_x)]
+            points = np.concatenate(([start_x], interior_points, [end_x]))
+
+            grad = np.zeros(len(self.values_))
+            for i in range(len(points)-1):
+                x0 = points[i]
+                x1 = points[i + 1]
+                midpoint = (x0 + x1) / 2
+                orig_idx = np.searchsorted(self.axis1_, midpoint)
+                orig_idx = np.clip(orig_idx, 0, len(self.values_)-1)
+                grad[orig_idx] += (x1 - x0)
+            return grad
 
 
 class InterpolatorFactory:
