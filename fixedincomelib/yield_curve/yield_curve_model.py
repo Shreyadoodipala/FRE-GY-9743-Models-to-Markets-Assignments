@@ -90,7 +90,43 @@ class YieldCurve(Model):
         """Write raw DF derivatives into component-ordered blocks in place."""
         # TODO 2: Follow the reference chain recursively and apply the product rule.
         # Use the model helpers; scale the new contribution and overwrite or accumulate.
-        raise NotImplementedError("TODO 2")
+        self.resize_gradient(gradient_vector)
+        if not accumulate:
+            for block in gradient_vector:
+                block[:] = 0.0
+ 
+        # Walk the reference chain: target -> its reference -> ... -> root.
+        # The full DF is the product of each component's local DF, D = prod_i D_i,
+        # and each D_i depends only on component i's state, so by the product rule
+        #   dD/d state_i = (prod_{j != i} D_j) * dD_i/d state_i.
+        # This is the unrolled form of the recursion
+        #   grad(D_c * D_ref) = D_ref * grad(D_c) (in block c) + D_c * grad(D_ref) (in ref blocks).
+        chain: List[YieldCurveModelComponent] = []
+        visited = set()
+        current = index
+        while current is not None:
+            component: YieldCurveModelComponent = self.retrieve_model_component(current)
+            identifier = component.component_identifier
+            name = identifier.name()
+            if name in visited:
+                raise ValueError(f"Circular yield-curve reference: {name}")
+            visited.add(name)
+            chain.append(component)
+            current = getattr(identifier, "reference_index", None)
+ 
+        local_dfs = [component.discount_factor(expiry_date) for component in chain]
+        for i, component in enumerate(chain):
+            other_dfs = 1.0
+            for j, local_df in enumerate(local_dfs):
+                if j != i:
+                    other_dfs *= local_df
+            position = self.retrieve_model_component_index(component.component_identifier)
+            # Always accumulate here: the block was already cleared above if needed.
+            component.discount_factor_gradient_wrt_state(
+                expiry_date, gradient_vector[position], scaler * other_dfs, accumulate=True,
+            )
+
+        # raise NotImplementedError("TODO 2")
 
 
 class YieldCurveModelComponent(ModelComponent):
@@ -162,7 +198,29 @@ class YieldCurveModelComponent(ModelComponent):
         """Write raw local DF derivatives into the supplied array in place."""
         # TODO 1: Calculate the local DF gradient using the interpolator's integral gradient.
         # Apply scaler to the new contribution; overwrite or add according to accumulate.
-        raise NotImplementedError("TODO 1")
+        if expiry_date.serialNumber() == 0:
+            raise ValueError("A valid discount-factor date is required.")
+        if expiry_date < self.value_date:
+            raise ValueError("Discount-factor date cannot precede the model value date.")
+        if len(gradient_vector) != self.num_state_data:
+            raise ValueError(
+                f"gradient_vector must have length {self.num_state_data}, got {len(gradient_vector)}."
+            )
+ 
+        # D = exp(-I), I = integral of the IFR from 0 to t
+        #   => dD/d r_k = -D * dI/d r_k
+        time_to_expiry = accrued(self.value_date, expiry_date)
+        integral_gradient = self.state_data_interpolator.gradient_of_integrated_value_wrt_ordinate(
+            0.0, time_to_expiry,
+        )
+        df = np.exp(-self.state_data_interpolator.integrate(0.0, time_to_expiry))
+        contribution = scaler * (-df) * np.asarray(integral_gradient, dtype=float)
+ 
+        if accumulate:
+            gradient_vector += contribution
+        else:
+            gradient_vector[:] = contribution
+        # raise NotImplementedError("TODO 1")
 
 
 ModelDeserializerRegistry().register(YieldCurve._model_type.to_string(), YieldCurve.deserialize)
